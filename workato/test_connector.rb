@@ -69,7 +69,8 @@ class ConnectorTest < Minitest::Test
     assert_equal true, toggle[:optional]
     assert_equal 'boolean', toggle[:type]
 
-    CONNECTOR[:actions].each_value do |action|
+    ['create_apple_pass', 'create_google_wallet_pass'].each do |action_name|
+      action = CONNECTOR[:actions][action_name.to_sym]
       assert_equal fields, action[:input_fields].call('contact' => fields)
     end
   end
@@ -103,6 +104,28 @@ class ConnectorTest < Minitest::Test
     assert_equal 'contact.pkpass', result.fetch('filename')
     assert_equal 'application/vnd.apple.pkpass', result.fetch('content_type')
     assert_equal result.keys.sort,
+                 action[:output_fields].call({}).map { |field| field[:name] }.sort
+  end
+
+  def test_external_check_in_pass_preserves_json_response
+    response = {
+      'guid' => 'CHECKIN123',
+      'content_base64' => 'UEsDBAAAAAA=',
+      'filename' => 'check-in.pkpass',
+      'content_type' => 'application/vnd.apple.pkpass'
+    }
+    context = Context.new(response)
+    input = {
+      'guid' => 'CHECKIN123',
+      'instructions' => 'Present this pass at the entrance.'
+    }
+    action = CONNECTOR[:actions][:create_external_check_in_pass]
+    result = context.instance_exec({}, input, &action[:execute])
+
+    assert_equal '/passes/external/check-in', context.path
+    assert_equal input, context.payload
+    assert_same context.request, result
+    assert_equal response.keys.sort,
                  action[:output_fields].call({}).map { |field| field[:name] }.sort
   end
 

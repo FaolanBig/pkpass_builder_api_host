@@ -74,6 +74,24 @@
           }
         ]
       end
+    },
+    external_check_in: {
+      fields: lambda do |_connection, _config_fields|
+        [
+          {
+            name: 'guid',
+            label: 'Check-in GUID',
+            optional: true,
+            hint: 'Optional ASCII letters-and-numbers GUID. Omit to generate one.'
+          },
+          {
+            name: 'instructions',
+            label: 'Check-in instructions',
+            optional: true,
+            hint: 'Optional instructions displayed on the pass.'
+          }
+        ]
+      end
     }
   },
 
@@ -96,6 +114,29 @@
       end,
       output_fields: lambda do |_object_definitions|
         [
+          {
+            name: 'content_base64',
+            label: 'Pass content (Base64)',
+            type: 'string',
+            hint: 'Decode from Base64 to get the binary .pkpass file.'
+          },
+          { name: 'filename', label: 'Filename', type: 'string' },
+          { name: 'content_type', label: 'Content type', type: 'string' }
+        ]
+      end
+    },
+    create_external_check_in_pass: {
+      title: 'Create external check-in pass',
+      description: 'Create an Apple Wallet external check-in pass',
+      input_fields: lambda do |object_definitions|
+        object_definitions['external_check_in']
+      end,
+      execute: lambda do |_connection, input|
+        post('/passes/external/check-in', input)
+      end,
+      output_fields: lambda do |_object_definitions|
+        [
+          { name: 'guid', label: 'GUID', type: 'string' },
           {
             name: 'content_base64',
             label: 'Pass content (Base64)',

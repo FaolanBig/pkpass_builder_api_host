@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -124,6 +125,78 @@ class GoogleWalletSaveResponse(BaseModel):
 
 class GoogleWalletLinkTooLongError(ValueError):
     pass
+
+
+DEFAULT_CHECK_IN_INSTRUCTIONS = (
+    "Open this pass and present the QR code at the bottom to check in."
+)
+
+
+class ExternalCheckInRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    guid: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        validation_alias=AliasChoices(
+            "guid",
+            "GUID",
+            "Guid",
+            "checkInGuid",
+            "check_in_guid",
+            "checkInGUID",
+        ),
+        description="Optional alphanumeric check-in GUID.",
+    )
+    instructions: str = Field(
+        default=DEFAULT_CHECK_IN_INSTRUCTIONS,
+        min_length=1,
+        max_length=1024,
+        validation_alias=AliasChoices(
+            "instructions",
+            "Instructions",
+            "checkInInstructions",
+            "check_in_instructions",
+            "instruction",
+        ),
+        description="Check-in instructions displayed on the pass.",
+    )
+
+    @field_validator("guid", mode="before")
+    @classmethod
+    def validate_guid(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return value
+
+        guid = value.strip()
+        if not guid:
+            raise ValueError("guid must not be empty")
+        if not guid.isascii() or not guid.isalnum():
+            raise ValueError("guid must contain only letters and numbers")
+        return guid
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def normalize_instructions(cls, value: object) -> object:
+        if value is None:
+            return DEFAULT_CHECK_IN_INSTRUCTIONS
+        if not isinstance(value, str):
+            return value
+
+        instructions = value.strip()
+        if not instructions:
+            raise ValueError("instructions must not be empty")
+        return instructions
+
+
+class ExternalCheckInPassResponse(BaseModel):
+    guid: str
+    content_base64: str
+    filename: str
+    content_type: str
 
 
 app = FastAPI(title="PKPass Builder API", version="1.9.0")
@@ -590,7 +663,7 @@ def _sign_manifest(manifest: bytes) -> bytes:
         return signature_path.read_bytes()
 
 
-def build_pkpass(contact: ContactRequest) -> bytes:
+def _apple_pass_settings() -> tuple[SigningMode, str, str, str]:
     mode = SigningMode(os.getenv("PKPASS_SIGNING_MODE", "unsigned").lower())
     if mode is SigningMode.signed:
         pass_type_identifier = _required_setting("PASS_TYPE_IDENTIFIER")
@@ -603,6 +676,33 @@ def build_pkpass(contact: ContactRequest) -> bytes:
         )
         team_identifier = os.getenv("TEAM_IDENTIFIER", "").strip() or "TEAMID1234"
         organization_name = os.getenv("ORGANIZATION_NAME", "Contact Pass")
+    return mode, pass_type_identifier, team_identifier, organization_name
+
+
+def _build_apple_pass_archive(files: dict[str, bytes], mode: SigningMode) -> bytes:
+    archive = BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+        for name, content in files.items():
+            package.writestr(name, content)
+
+        if mode is SigningMode.signed:
+            manifest = json.dumps(
+                {
+                    name: hashlib.sha1(content).hexdigest()
+                    for name, content in files.items()
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            package.writestr("manifest.json", manifest)
+            package.writestr("signature", _sign_manifest(manifest))
+
+    return archive.getvalue()
+
+
+def build_pkpass(contact: ContactRequest) -> bytes:
+    mode, pass_type_identifier, team_identifier, organization_name = (
+        _apple_pass_settings()
+    )
 
     serial_number = str(uuid.uuid4())
     vcard = _vcard(contact, organization_name)
@@ -637,23 +737,112 @@ def build_pkpass(contact: ContactRequest) -> bytes:
     files.update(_logo_images())
     files.update(_profile_picture_images(contact))
 
-    archive = BytesIO()
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
-        for name, content in files.items():
-            package.writestr(name, content)
+    return _build_apple_pass_archive(files, mode)
 
-        if mode is SigningMode.signed:
-            manifest = json.dumps(
+
+def _external_check_in_guid(request: ExternalCheckInRequest) -> str:
+    return request.guid or uuid.uuid4().hex
+
+
+def _external_check_in_pass_json(
+    request: ExternalCheckInRequest,
+    guid: str,
+    serial_number: str,
+    pass_type_identifier: str,
+    team_identifier: str,
+    organization_name: str,
+) -> dict:
+    instructions = request.instructions
+    return {
+        "formatVersion": 1,
+        "passTypeIdentifier": pass_type_identifier,
+        "serialNumber": serial_number,
+        "teamIdentifier": team_identifier,
+        "organizationName": organization_name,
+        "description": "External check-in pass",
+        "foregroundColor": _apple_color(
+            _configured_color("PKPASS_FOREGROUND_COLOR", "#ffffff")
+        ),
+        "backgroundColor": _apple_color(
+            _configured_color("PKPASS_BACKGROUND_COLOR", "#17324d")
+        ),
+        "labelColor": _apple_color(
+            _configured_color("PKPASS_LABEL_COLOR", "#dce6f0")
+        ),
+        "generic": {
+            "primaryFields": [
                 {
-                    name: hashlib.sha1(content).hexdigest()
-                    for name, content in files.items()
+                    "key": "instructions",
+                    "label": "CHECK-IN",
+                    "value": instructions,
+                }
+            ],
+            "secondaryFields": [],
+            "auxiliaryFields": [],
+            "backFields": [
+                {
+                    "key": "instructions",
+                    "label": "Check-in instructions",
+                    "value": instructions,
                 },
-                separators=(",", ":"),
-            ).encode("utf-8")
-            package.writestr("manifest.json", manifest)
-            package.writestr("signature", _sign_manifest(manifest))
+                {"key": "guid", "label": "GUID", "value": guid},
+            ],
+        },
+        "barcodes": [
+            {
+                "format": "PKBarcodeFormatQR",
+                "message": guid,
+                "messageEncoding": "utf-8",
+                "altText": guid,
+            }
+        ],
+    }
 
-    return archive.getvalue()
+
+def build_external_check_in_pkpass(
+    request: ExternalCheckInRequest,
+    guid: str | None = None,
+) -> bytes:
+    mode, pass_type_identifier, team_identifier, organization_name = (
+        _apple_pass_settings()
+    )
+    resolved_guid = guid or _external_check_in_guid(request)
+    serial_number = str(uuid.uuid4())
+
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(resolved_guid)
+    qr.make(fit=True)
+    qr_image = qr.make_image(
+        fill_color=_configured_color("QR_FOREGROUND_COLOR", "#000000"),
+        back_color=_configured_color("QR_BACKGROUND_COLOR", "#ffffff"),
+    ).convert("RGB")
+
+    icon = _icon()
+    icon_image = Image.open(BytesIO(icon))
+    files = {
+        "pass.json": json.dumps(
+            _external_check_in_pass_json(
+                request,
+                resolved_guid,
+                serial_number,
+                pass_type_identifier,
+                team_identifier,
+                organization_name,
+            ),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8"),
+        "icon.png": _png_bytes(icon_image.resize((29, 29))),
+        "icon@2x.png": icon,
+        "qr.png": _png_bytes(qr_image),
+    }
+    files.update(_logo_images())
+
+    return _build_apple_pass_archive(files, mode)
+
+
+build_check_in_pkpass = build_external_check_in_pkpass
+build_checkin_pkpass = build_external_check_in_pkpass
 
 
 @app.get("/health")
@@ -674,6 +863,30 @@ def create_pass(contact: ContactRequest) -> Response:
         content=contents,
         media_type="application/vnd.apple.pkpass",
         headers={"Content-Disposition": 'attachment; filename="contact.pkpass"'},
+    )
+
+
+@app.post(
+    "/passes/external/check-in",
+    response_model=ExternalCheckInPassResponse,
+    dependencies=[Depends(verify_api_key)],
+)
+def create_external_check_in_pass(
+    request: ExternalCheckInRequest,
+) -> ExternalCheckInPassResponse:
+    guid = _external_check_in_guid(request)
+    try:
+        contents = build_external_check_in_pkpass(request, guid)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
+    return ExternalCheckInPassResponse(
+        guid=guid,
+        content_base64=base64.b64encode(contents).decode("ascii"),
+        filename="check-in.pkpass",
+        content_type="application/vnd.apple.pkpass",
     )
 
 
