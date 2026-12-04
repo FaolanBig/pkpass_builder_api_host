@@ -649,7 +649,7 @@ def _sign_manifest(manifest: bytes) -> bytes:
                     "-outform",
                     "DER",
                     "-md",
-                    "sha1",
+                    "sha256",
                 ],
                 check=True,
                 capture_output=True,
@@ -679,6 +679,13 @@ def _apple_pass_settings() -> tuple[SigningMode, str, str, str]:
     return mode, pass_type_identifier, team_identifier, organization_name
 
 
+def _apple_manifest_sha1(content: bytes) -> str:
+    # Apple pass manifests require SHA-1 for every source file. This is a
+    # protocol-defined, non-security integrity fingerprint.
+    # codeql[py/weak-cryptographic-algorithm]
+    return hashlib.sha1(content, usedforsecurity=False).hexdigest()
+
+
 def _build_apple_pass_archive(files: dict[str, bytes], mode: SigningMode) -> bytes:
     archive = BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
@@ -688,7 +695,7 @@ def _build_apple_pass_archive(files: dict[str, bytes], mode: SigningMode) -> byt
         if mode is SigningMode.signed:
             manifest = json.dumps(
                 {
-                    name: hashlib.sha1(content).hexdigest()
+                    name: _apple_manifest_sha1(content)
                     for name, content in files.items()
                 },
                 separators=(",", ":"),

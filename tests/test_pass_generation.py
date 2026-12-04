@@ -1,5 +1,7 @@
 import base64
+import hashlib
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -14,6 +16,7 @@ from app.main import (
     DEFAULT_CHECK_IN_INSTRUCTIONS,
     ContactRequest,
     ExternalCheckInRequest,
+    _sign_manifest,
     build_external_check_in_pkpass,
     build_pkpass,
     create_external_check_in_pass,
@@ -505,6 +508,60 @@ class PassGenerationTests(unittest.TestCase):
     def test_unknown_signing_mode_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             build_pkpass(self.contact)
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PKPASS_SIGNING_MODE": "signed",
+            "PASS_TYPE_IDENTIFIER": "pass.example.contact",
+            "TEAM_IDENTIFIER": "TEAMID1234",
+            "ORGANIZATION_NAME": "Acme",
+            "COMPANY_LOGO_PATH": "",
+        },
+    )
+    @patch("app.main._sign_manifest", return_value=b"signature")
+    def test_signed_pass_manifest_uses_apple_sha1_format(
+        self, _sign_manifest_mock
+    ) -> None:
+        contents = build_pkpass(self.contact)
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            for name in (
+                "pass.json",
+                "icon.png",
+                "icon@2x.png",
+                "qr.png",
+            ):
+                expected = hashlib.sha1(
+                    package.read(name), usedforsecurity=False
+                ).hexdigest()
+                self.assertEqual(manifest[name], expected)
+            self.assertEqual(package.read("signature"), b"signature")
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PASS_CERTIFICATE_PATH": "/cert/pass.pem",
+            "PASS_PRIVATE_KEY_PATH": "/cert/pass-key.pem",
+            "APPLE_WWDR_CERTIFICATE_PATH": "/cert/wwdr.pem",
+        },
+    )
+    @patch("app.main.subprocess.run")
+    def test_pass_signature_uses_sha256(self, subprocess_run) -> None:
+        def write_signature(command, **kwargs):
+            output_path = Path(command[command.index("-out") + 1])
+            output_path.write_bytes(b"signature")
+            return subprocess.CompletedProcess(command, 0)
+
+        subprocess_run.side_effect = write_signature
+
+        signature = _sign_manifest(b"manifest")
+
+        self.assertEqual(signature, b"signature")
+        command = subprocess_run.call_args.args[0]
+        md_index = command.index("-md")
+        self.assertEqual(command[md_index + 1], "sha256")
 
     @patch.dict("os.environ", {"PKPASS_SIGNING_MODE": "signed"}, clear=True)
     def test_signed_mode_requires_apple_identifiers(self) -> None:
