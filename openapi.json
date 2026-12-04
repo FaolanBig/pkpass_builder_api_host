@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PKPass Builder API",
-    "version": "1.9.0",
-    "description": "Creates Apple Wallet contact passes and Google Wallet Generic Pass save links containing the submitted contact data and a QR code with a vCard 3.0 contact payload. In unsigned mode Apple packages are for development and cannot be installed in Apple Wallet. Signed Apple passes require valid Apple Pass Type ID signing credentials."
+    "version": "1.10.0-rc",
+    "description": "Creates Apple Wallet contact passes, external check-in passes, and Google Wallet Generic Pass save links. In unsigned mode Apple packages are for development and cannot be installed in Apple Wallet. Signed Apple passes require valid Apple Pass Type ID signing credentials."
   },
   "servers": [
     {
@@ -26,6 +26,83 @@
                 },
                 "example": {
                   "status": "ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/passes/external/check-in": {
+      "post": {
+        "operationId": "createExternalCheckInPass",
+        "summary": "Create an external check-in pass",
+        "description": "Creates an Apple Wallet pass containing the configured company logo, check-in instructions, and a QR code for an alphanumeric GUID. The GUID is displayed below the QR code and is also returned in the JSON response. If `guid` is omitted, the server generates a 32-character GUID.",
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalCheckInRequest"
+              },
+              "example": {
+                "guid": "550E8400E29B41D4A716446655440000",
+                "instructions": "Open this pass and present the QR code at the bottom to check in."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The GUID and Base64-encoded Apple Wallet pass package.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalCheckInPassResponse"
+                },
+                "example": {
+                  "guid": "550E8400E29B41D4A716446655440000",
+                  "content_base64": "UEsDBAAAAAA...",
+                  "filename": "check-in.pkpass",
+                  "content_type": "application/vnd.apple.pkpass"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The X-API-Key header is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request GUID or instructions are invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Pass generation or signing failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -350,6 +427,62 @@
             ],
             "title": "Profilepicture",
             "description": "Optional raw Base64-encoded PNG, JPEG, or WebP image bytes, used for the Apple Wallet pass thumbnail. Also accepts `profile_picture`; ignored by Google Wallet."
+          }
+        }
+      },
+      "ExternalCheckInRequest": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "guid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional alphanumeric GUID. If omitted, the server generates a 32-character GUID. Also accepts GUID, checkInGuid, check_in_guid, or checkInGUID."
+          },
+          "instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "default": "Open this pass and present the QR code at the bottom to check in.",
+            "description": "Check-in instructions shown on the pass. Also accepts checkInInstructions or check_in_instructions."
+          }
+        }
+      },
+      "ExternalCheckInPassResponse": {
+        "type": "object",
+        "required": [
+          "guid",
+          "content_base64",
+          "filename",
+          "content_type"
+        ],
+        "properties": {
+          "guid": {
+            "type": "string",
+            "description": "The GUID encoded in the QR code and shown below it."
+          },
+          "content_base64": {
+            "type": "string",
+            "format": "base64",
+            "description": "Base64-encoded binary .pkpass package."
+          },
+          "filename": {
+            "type": "string",
+            "const": "check-in.pkpass"
+          },
+          "content_type": {
+            "type": "string",
+            "const": "application/vnd.apple.pkpass"
           }
         }
       },

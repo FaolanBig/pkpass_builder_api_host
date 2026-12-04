@@ -14,7 +14,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Compose pulls `ghcr.io/faolanbig/pkpass-builder-api-host:v1.9.0` from GitHub
+Compose pulls `ghcr.io/faolanbig/pkpass-builder-api-host:v1.10.0-rc` from GitHub
 Container Registry. The image is published by the GitHub Actions workflow.
 Set `IMAGE_TAG` if you want to pin a specific published tag.
 If the package is private, authenticate first with `docker login ghcr.io`.
@@ -94,7 +94,7 @@ kubectl apply -f k8s.yaml
 kubectl -n pkpass-gen rollout status deployment/pkpass-gen
 ```
 
-The manifest pins the same `v1.9.0` image used by Docker Compose. Update its
+The manifest pins the same `v1.10.0-rc` image used by Docker Compose. Update its
 image tag when deploying a different published version. The default deployment
 requires the signing Secret described above. Configure Kubernetes Secrets and
 volumes separately if you need Google Wallet credentials.
@@ -117,7 +117,7 @@ The connection test calls the unauthenticated `/health` endpoint. A successful
 test confirms reachability, **not** that the API key or signing configuration
 is valid. Run a pass-creation action to verify those settings.
 
-Both actions require all contact fields except `company`, `jobPosition`, `showJobPosition`, `phoneNumber`, and `profilePicture`. `company` is optional; when
+The Apple and Google Wallet contact actions require all contact fields except `company`, `jobPosition`, `showJobPosition`, `phoneNumber`, and `profilePicture`. `company` is optional; when
 omitted, the QR contact uses `ORGANIZATION_NAME` for Apple Wallet or
 `GOOGLE_WALLET_ORGANIZATION_NAME` for Google Wallet.
 **Create Apple Wallet pass** returns `content_base64`, `filename`, and
@@ -127,6 +127,8 @@ link** returns `saveUrl` and `objectId`; it requires the Google Wallet server
 configuration below. The URL includes contact information, so handle it as
 private data. API errors, including 401, 422, and 500 responses, fail the
 action rather than producing a pass.
+**Create external check-in pass** accepts optional `guid` and `instructions`
+fields and returns `guid`, `content_base64`, `filename`, and `content_type`.
 Run the local connector contract tests with `ruby workato/test_connector.rb`.
 
 ## Configure colors
@@ -219,6 +221,34 @@ For Docker Compose, put the image in the configured certificates directory
 `COMPANY_LOGO_PATH=/run/secrets/company-logo.png`. The service packages
 `logo.png`, `logo@2x.png`, and `logo@3x.png` variants; omit the setting to leave
 the pass unchanged.
+
+## External check-in pass
+
+`POST /passes/external/check-in` creates an Apple Wallet pass for external
+check-in. Send the API key in the `X-API-Key` header and an optional JSON body:
+
+```sh
+curl -X POST http://localhost:8000/passes/external/check-in \
+  -H "X-API-Key: $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "guid": "550E8400E29B41D4A716446655440000",
+    "instructions": "Open this pass and present the QR code at the bottom to check in."
+  }'
+```
+
+The response is JSON with `guid`, `content_base64`, `filename`, and
+`content_type`. Decode `content_base64` to save `check-in.pkpass`. The same GUID
+is encoded in the QR barcode and shown below the QR code. A supplied GUID must
+contain only ASCII letters and numbers. When `guid` is omitted or `null`, the
+server generates a 32-character alphanumeric GUID and returns it in the response.
+
+`instructions` is optional and defaults to:
+
+> Open this pass and present the QR code at the bottom to check in.
+
+The pass uses `COMPANY_LOGO_PATH` in the same way as the existing Apple Wallet
+contact pass.
 
 ## Google Wallet
 

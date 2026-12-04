@@ -1,5 +1,7 @@
 import base64
+import hashlib
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -10,7 +12,15 @@ from unittest.mock import patch
 from PIL import Image
 from pydantic import ValidationError
 
-from app.main import ContactRequest, build_pkpass
+from app.main import (
+    DEFAULT_CHECK_IN_INSTRUCTIONS,
+    ContactRequest,
+    ExternalCheckInRequest,
+    _sign_manifest,
+    build_external_check_in_pkpass,
+    build_pkpass,
+    create_external_check_in_pass,
+)
 
 
 class PassGenerationTests(unittest.TestCase):
@@ -68,6 +78,113 @@ class PassGenerationTests(unittest.TestCase):
                     pass_data["generic"][section],
                 )
             self.assertGreater(len(package.read("qr.png")), 0)
+
+    @patch.dict(
+        "os.environ",
+        {"PKPASS_SIGNING_MODE": "unsigned", "COMPANY_LOGO_PATH": ""},
+    )
+    def test_external_check_in_pass_generates_guid_and_default_instructions(self) -> None:
+        request = ExternalCheckInRequest()
+        contents = build_external_check_in_pkpass(request)
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+                pass_data = json.loads(package.read("pass.json"))
+                barcode = pass_data["barcodes"][0]
+                guid = barcode["message"]
+
+                self.assertRegex(guid, r"^[A-Za-z0-9]{32}$")
+                self.assertEqual(barcode["format"], "PKBarcodeFormatQR")
+                self.assertEqual(barcode["altText"], guid)
+                self.assertIn(
+                    DEFAULT_CHECK_IN_INSTRUCTIONS,
+                    json.dumps(pass_data),
+                )
+                self.assertIn(
+                    {"key": "guid", "label": "GUID", "value": guid},
+                    pass_data["generic"]["backFields"],
+                )
+                self.assertGreater(len(package.read("qr.png")), 0)
+
+    @patch.dict(
+        "os.environ",
+        {"PKPASS_SIGNING_MODE": "unsigned", "COMPANY_LOGO_PATH": ""},
+    )
+    def test_external_check_in_pass_uses_supplied_guid_and_instructions(self) -> None:
+        request = ExternalCheckInRequest(
+                guid="AB12CD34EF56",
+                instructions="Present this pass at the reception desk.",
+        )
+        contents = build_external_check_in_pkpass(request)
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+                pass_data = json.loads(package.read("pass.json"))
+                barcode = pass_data["barcodes"][0]
+
+                self.assertEqual(barcode["message"], "AB12CD34EF56")
+                self.assertEqual(barcode["altText"], "AB12CD34EF56")
+                serialized_pass = json.dumps(pass_data)
+                self.assertIn("Present this pass at the reception desk.", serialized_pass)
+
+    def test_external_check_in_guid_validation(self) -> None:
+        for guid in ("", " ", "ABC-123", "GUID with spaces"):
+                with self.subTest(guid=guid), self.assertRaises(ValidationError):
+                    ExternalCheckInRequest(guid=guid)
+
+    def test_external_check_in_aliases_and_null_instructions(self) -> None:
+        request = ExternalCheckInRequest.model_validate(
+                {
+                    "check_in_guid": "ZX90",
+                    "check_in_instructions": None,
+                }
+        )
+        self.assertEqual(request.guid, "ZX90")
+        self.assertEqual(request.instructions, DEFAULT_CHECK_IN_INSTRUCTIONS)
+
+    @patch.dict(
+        "os.environ",
+        {"PKPASS_SIGNING_MODE": "unsigned", "COMPANY_LOGO_PATH": ""},
+    )
+    def test_external_check_in_endpoint_response_contains_base64_pass_and_guid(
+        self,
+    ) -> None:
+        response = create_external_check_in_pass(
+                ExternalCheckInRequest(
+                    guid="CHECKIN123",
+                    instructions="Use this pass to enter.",
+                )
+        )
+
+        contents = base64.b64decode(response.content_base64)
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+                pass_data = json.loads(package.read("pass.json"))
+
+        self.assertEqual(response.guid, "CHECKIN123")
+        self.assertEqual(response.filename, "check-in.pkpass")
+        self.assertEqual(response.content_type, "application/vnd.apple.pkpass")
+        self.assertEqual(pass_data["barcodes"][0]["message"], "CHECKIN123")
+
+    def test_external_check_in_pass_contains_configured_company_logo(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+                logo_path = Path(temp_dir) / "company-logo.png"
+                Image.new("RGB", (240, 60), "red").save(logo_path)
+
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "PKPASS_SIGNING_MODE": "unsigned",
+                        "COMPANY_LOGO_PATH": str(logo_path),
+                    },
+                ):
+                    contents = build_external_check_in_pkpass(
+                        ExternalCheckInRequest(guid="LOGO123")
+                    )
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+                self.assertTrue(
+                    {"logo.png", "logo@2x.png", "logo@3x.png"}.issubset(
+                        package.namelist()
+                    )
+                )
 
     @patch.dict("os.environ", {"PKPASS_SIGNING_MODE": "unsigned"})
     def test_omitted_job_position_is_not_in_pass_or_vcard(self) -> None:
@@ -391,6 +508,60 @@ class PassGenerationTests(unittest.TestCase):
     def test_unknown_signing_mode_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             build_pkpass(self.contact)
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PKPASS_SIGNING_MODE": "signed",
+            "PASS_TYPE_IDENTIFIER": "pass.example.contact",
+            "TEAM_IDENTIFIER": "TEAMID1234",
+            "ORGANIZATION_NAME": "Acme",
+            "COMPANY_LOGO_PATH": "",
+        },
+    )
+    @patch("app.main._sign_manifest", return_value=b"signature")
+    def test_signed_pass_manifest_uses_apple_sha1_format(
+        self, _sign_manifest_mock
+    ) -> None:
+        contents = build_pkpass(self.contact)
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            for name in (
+                "pass.json",
+                "icon.png",
+                "icon@2x.png",
+                "qr.png",
+            ):
+                expected = hashlib.sha1(
+                    package.read(name), usedforsecurity=False
+                ).hexdigest()
+                self.assertEqual(manifest[name], expected)
+            self.assertEqual(package.read("signature"), b"signature")
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PASS_CERTIFICATE_PATH": "/cert/pass.pem",
+            "PASS_PRIVATE_KEY_PATH": "/cert/pass-key.pem",
+            "APPLE_WWDR_CERTIFICATE_PATH": "/cert/wwdr.pem",
+        },
+    )
+    @patch("app.main.subprocess.run")
+    def test_pass_signature_uses_sha256(self, subprocess_run) -> None:
+        def write_signature(command, **kwargs):
+            output_path = Path(command[command.index("-out") + 1])
+            output_path.write_bytes(b"signature")
+            return subprocess.CompletedProcess(command, 0)
+
+        subprocess_run.side_effect = write_signature
+
+        signature = _sign_manifest(b"manifest")
+
+        self.assertEqual(signature, b"signature")
+        command = subprocess_run.call_args.args[0]
+        md_index = command.index("-md")
+        self.assertEqual(command[md_index + 1], "sha256")
 
     @patch.dict("os.environ", {"PKPASS_SIGNING_MODE": "signed"}, clear=True)
     def test_signed_mode_requires_apple_identifiers(self) -> None:
