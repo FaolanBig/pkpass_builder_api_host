@@ -682,7 +682,7 @@ def _apple_pass_settings() -> tuple[SigningMode, str, str, str]:
 def _apple_manifest_sha1(content: bytes) -> str:
     # Apple pass manifests require SHA-1 for every source file. This is a
     # protocol-defined, non-security integrity fingerprint.
-    # codeql[py/weak-cryptographic-algorithm]
+    # codeql[py/weak-cryptographic-algorithm] codeql[py/weak-sensitive-data-hashing]
     return hashlib.sha1(content, usedforsecurity=False).hexdigest()
 
 
