@@ -44,12 +44,22 @@ spec:
               value: "false"
             - name: COMPANY_HOMEPAGE
               value: "https://www.company.example"
+            - name: COMPANY_LOGO_PATH
+              value: ""
+            - name: CHECK_IN_COMPANY_LOGO_PATH
+              value: ""
             - name: PKPASS_FOREGROUND_COLOR
               value: "#ffffff"
             - name: PKPASS_BACKGROUND_COLOR
               value: "#17324d"
             - name: PKPASS_LABEL_COLOR
               value: "#dce6f0"
+            - name: CHECK_IN_PKPASS_FOREGROUND_COLOR
+              value: ""
+            - name: CHECK_IN_PKPASS_BACKGROUND_COLOR
+              value: ""
+            - name: CHECK_IN_PKPASS_LABEL_COLOR
+              value: ""
             - name: GOOGLE_WALLET_BACKGROUND_COLOR
               value: "#17324d"
             - name: ICON_BACKGROUND_COLOR
@@ -60,6 +70,14 @@ spec:
               value: "#000000"
             - name: QR_BACKGROUND_COLOR
               value: "#ffffff"
+            - name: CHECK_IN_ICON_BACKGROUND_COLOR
+              value: ""
+            - name: CHECK_IN_ICON_FOREGROUND_COLOR
+              value: ""
+            - name: CHECK_IN_QR_FOREGROUND_COLOR
+              value: ""
+            - name: CHECK_IN_QR_BACKGROUND_COLOR
+              value: ""
             - name: PASS_CERTIFICATE_PATH
               value: /etc/pkpass-secrets/pass-certificate.pem
             - name: PASS_PRIVATE_KEY_PATH

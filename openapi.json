@@ -37,7 +37,7 @@
       "post": {
         "operationId": "createExternalCheckInPass",
         "summary": "Create an external check-in pass",
-        "description": "Creates an Apple Wallet pass containing the configured company logo, check-in instructions, and a QR code for an alphanumeric GUID. The GUID is displayed below the QR code and is also returned in the JSON response. If `guid` is omitted, the server generates a 32-character GUID.",
+        "description": "Creates an Apple Wallet pass containing the check-in-specific or fallback-configured company logo, check-in instructions, and a QR code for an alphanumeric GUID. The GUID is displayed below the QR code and is also returned in the JSON response. If `guid` is omitted, the server generates a 32-character GUID.",
         "security": [
           {
             "ApiKeyAuth": []
