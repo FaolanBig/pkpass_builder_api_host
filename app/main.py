@@ -199,7 +199,7 @@ class ExternalCheckInPassResponse(BaseModel):
     content_type: str
 
 
-app = FastAPI(title="PKPass Builder API", version="1.10.0-rc")
+app = FastAPI(title="PKPass Builder API", version="1.11.0-rc")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -223,12 +223,29 @@ def _required_setting(name: str) -> str:
     return value
 
 
-def _configured_color(name: str, default: str) -> tuple[int, int, int]:
-    value = os.getenv(name, default).strip().removeprefix("#")
+def _configured_color(
+    name: str,
+    default: str,
+    fallback_name: str | None = None,
+) -> tuple[int, int, int]:
+    if fallback_name is None:
+        value = os.getenv(name, default).strip()
+        resolved_name = name
+    else:
+        value = os.getenv(name, "").strip()
+        resolved_name = name
+        if not value:
+            value = os.getenv(fallback_name, "").strip()
+            resolved_name = fallback_name
+        if not value:
+            value = default
+    value = value.removeprefix("#")
     if len(value) != 6 or any(
         character not in "0123456789abcdefABCDEF" for character in value
     ):
-        raise ValueError(f"{name} must be a 6-digit hex color (for example #17324d)")
+        raise ValueError(
+            f"{resolved_name} must be a 6-digit hex color (for example #17324d)"
+        )
     return (
         int(value[0:2], 16),
         int(value[2:4], 16),
@@ -448,11 +465,20 @@ def _png_bytes(image: Image.Image) -> bytes:
     return output.getvalue()
 
 
-def _icon() -> bytes:
+def _icon(
+    background_name: str = "ICON_BACKGROUND_COLOR",
+    foreground_name: str = "ICON_FOREGROUND_COLOR",
+    fallback_background_name: str | None = None,
+    fallback_foreground_name: str | None = None,
+) -> bytes:
     image = Image.new(
         "RGB",
         (58, 58),
-        _configured_color("ICON_BACKGROUND_COLOR", "#17324d"),
+        _configured_color(
+            background_name,
+            "#17324d",
+            fallback_background_name,
+        ),
     )
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default()
@@ -463,14 +489,25 @@ def _icon() -> bytes:
     draw.text(
         (x, y),
         text,
-        fill=_configured_color("ICON_FOREGROUND_COLOR", "#ffffff"),
+        fill=_configured_color(
+            foreground_name,
+            "#ffffff",
+            fallback_foreground_name,
+        ),
         font=font,
     )
     return _png_bytes(image)
 
 
-def _logo_images() -> dict[str, bytes]:
-    logo_path = os.getenv("COMPANY_LOGO_PATH", "").strip()
+def _logo_images(
+    setting_name: str = "COMPANY_LOGO_PATH",
+    fallback_setting_name: str | None = None,
+) -> dict[str, bytes]:
+    logo_path = os.getenv(setting_name, "").strip()
+    resolved_name = setting_name
+    if not logo_path and fallback_setting_name is not None:
+        logo_path = os.getenv(fallback_setting_name, "").strip()
+        resolved_name = fallback_setting_name
     if not logo_path:
         return {}
 
@@ -480,7 +517,7 @@ def _logo_images() -> dict[str, bytes]:
             logo = source.convert("RGBA")
     except (OSError, ValueError, Image.DecompressionBombError) as error:
         raise ValueError(
-            "COMPANY_LOGO_PATH must point to a readable image file"
+            f"{resolved_name} must point to a readable image file"
         ) from error
 
     width, height = logo.size
@@ -768,13 +805,25 @@ def _external_check_in_pass_json(
         "organizationName": organization_name,
         "description": "External check-in pass",
         "foregroundColor": _apple_color(
-            _configured_color("PKPASS_FOREGROUND_COLOR", "#ffffff")
+            _configured_color(
+                "CHECK_IN_PKPASS_FOREGROUND_COLOR",
+                "#ffffff",
+                "PKPASS_FOREGROUND_COLOR",
+            )
         ),
         "backgroundColor": _apple_color(
-            _configured_color("PKPASS_BACKGROUND_COLOR", "#17324d")
+            _configured_color(
+                "CHECK_IN_PKPASS_BACKGROUND_COLOR",
+                "#17324d",
+                "PKPASS_BACKGROUND_COLOR",
+            )
         ),
         "labelColor": _apple_color(
-            _configured_color("PKPASS_LABEL_COLOR", "#dce6f0")
+            _configured_color(
+                "CHECK_IN_PKPASS_LABEL_COLOR",
+                "#dce6f0",
+                "PKPASS_LABEL_COLOR",
+            )
         ),
         "generic": {
             "primaryFields": [
@@ -820,11 +869,24 @@ def build_external_check_in_pkpass(
     qr.add_data(resolved_guid)
     qr.make(fit=True)
     qr_image = qr.make_image(
-        fill_color=_configured_color("QR_FOREGROUND_COLOR", "#000000"),
-        back_color=_configured_color("QR_BACKGROUND_COLOR", "#ffffff"),
+        fill_color=_configured_color(
+            "CHECK_IN_QR_FOREGROUND_COLOR",
+            "#000000",
+            "QR_FOREGROUND_COLOR",
+        ),
+        back_color=_configured_color(
+            "CHECK_IN_QR_BACKGROUND_COLOR",
+            "#ffffff",
+            "QR_BACKGROUND_COLOR",
+        ),
     ).convert("RGB")
 
-    icon = _icon()
+    icon = _icon(
+        "CHECK_IN_ICON_BACKGROUND_COLOR",
+        "CHECK_IN_ICON_FOREGROUND_COLOR",
+        "ICON_BACKGROUND_COLOR",
+        "ICON_FOREGROUND_COLOR",
+    )
     icon_image = Image.open(BytesIO(icon))
     files = {
         "pass.json": json.dumps(
@@ -843,7 +905,12 @@ def build_external_check_in_pkpass(
         "icon@2x.png": icon,
         "qr.png": _png_bytes(qr_image),
     }
-    files.update(_logo_images())
+    files.update(
+        _logo_images(
+            "CHECK_IN_COMPANY_LOGO_PATH",
+            "COMPANY_LOGO_PATH",
+        )
+    )
 
     return _build_apple_pass_archive(files, mode)
 

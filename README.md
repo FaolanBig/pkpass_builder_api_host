@@ -14,7 +14,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Compose pulls `ghcr.io/faolanbig/pkpass-builder-api-host:v1.10.0-rc` from GitHub
+Compose pulls `ghcr.io/faolanbig/pkpass-builder-api-host:v1.11.0-rc` from GitHub
 Container Registry. The image is published by the GitHub Actions workflow.
 Set `IMAGE_TAG` if you want to pin a specific published tag.
 If the package is private, authenticate first with `docker login ghcr.io`.
@@ -94,7 +94,7 @@ kubectl apply -f k8s.yaml
 kubectl -n pkpass-gen rollout status deployment/pkpass-gen
 ```
 
-The manifest pins the same `v1.10.0-rc` image used by Docker Compose. Update its
+The manifest pins the same `v1.11.0-rc` image used by Docker Compose. Update its
 image tag when deploying a different published version. The default deployment
 requires the signing Secret described above. Configure Kubernetes Secrets and
 volumes separately if you need Google Wallet credentials.
@@ -151,6 +151,22 @@ Configure them in the container environment or Compose `.env` file. The
 Kubernetes deployment exposes the same variables in its container environment.
 Invalid color values cause pass creation to fail with the variable name in the
 error.
+
+The external check-in pass has independent branding overrides:
+
+* `CHECK_IN_PKPASS_FOREGROUND_COLOR`
+* `CHECK_IN_PKPASS_BACKGROUND_COLOR`
+* `CHECK_IN_PKPASS_LABEL_COLOR`
+* `CHECK_IN_ICON_BACKGROUND_COLOR`
+* `CHECK_IN_ICON_FOREGROUND_COLOR`
+* `CHECK_IN_QR_FOREGROUND_COLOR`
+* `CHECK_IN_QR_BACKGROUND_COLOR`
+* `CHECK_IN_COMPANY_LOGO_PATH`
+
+Each check-in color falls back to the corresponding existing
+`PKPASS_*`, `ICON_*`, or `QR_*` variable when unset. If
+`CHECK_IN_COMPANY_LOGO_PATH` is unset, the pass falls back to
+`COMPANY_LOGO_PATH`.
 
 ## Create a pass
 
@@ -247,8 +263,10 @@ server generates a 32-character alphanumeric GUID and returns it in the response
 
 > Open this pass and present the QR code at the bottom to check in.
 
-The pass uses `COMPANY_LOGO_PATH` in the same way as the existing Apple Wallet
-contact pass.
+The pass uses `CHECK_IN_COMPANY_LOGO_PATH` when set. Otherwise it falls back to
+`COMPANY_LOGO_PATH`, in the same way as the existing Apple Wallet contact pass.
+Set the `CHECK_IN_*` color variables above to style the check-in pass
+independently; unset variables retain the existing pass branding defaults.
 
 ## Google Wallet
 

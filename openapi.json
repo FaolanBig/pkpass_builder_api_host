@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PKPass Builder API",
-    "version": "1.10.0-rc",
+    "version": "1.11.0-rc",
     "description": "Creates Apple Wallet contact passes, external check-in passes, and Google Wallet Generic Pass save links. In unsigned mode Apple packages are for development and cannot be installed in Apple Wallet. Signed Apple passes require valid Apple Pass Type ID signing credentials."
   },
   "servers": [
@@ -37,7 +37,7 @@
       "post": {
         "operationId": "createExternalCheckInPass",
         "summary": "Create an external check-in pass",
-        "description": "Creates an Apple Wallet pass containing the configured company logo, check-in instructions, and a QR code for an alphanumeric GUID. The GUID is displayed below the QR code and is also returned in the JSON response. If `guid` is omitted, the server generates a 32-character GUID.",
+        "description": "Creates an Apple Wallet pass containing the check-in-specific or fallback-configured company logo, check-in instructions, and a QR code for an alphanumeric GUID. The GUID is displayed below the QR code and is also returned in the JSON response. If `guid` is omitted, the server generates a 32-character GUID.",
         "security": [
           {
             "ApiKeyAuth": []

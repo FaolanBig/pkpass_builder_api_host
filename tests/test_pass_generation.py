@@ -125,6 +125,121 @@ class PassGenerationTests(unittest.TestCase):
                 serialized_pass = json.dumps(pass_data)
                 self.assertIn("Present this pass at the reception desk.", serialized_pass)
 
+    def test_external_check_in_has_independent_branding_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            contact_logo_path = Path(temp_dir) / "contact-logo.png"
+            check_in_logo_path = Path(temp_dir) / "check-in-logo.png"
+            Image.new("RGB", (240, 60), "red").save(contact_logo_path)
+            Image.new("RGB", (240, 60), "blue").save(check_in_logo_path)
+
+            environment = {
+                "PKPASS_SIGNING_MODE": "unsigned",
+                "COMPANY_LOGO_PATH": str(contact_logo_path),
+                "CHECK_IN_COMPANY_LOGO_PATH": str(check_in_logo_path),
+                "PKPASS_FOREGROUND_COLOR": "#123456",
+                "PKPASS_BACKGROUND_COLOR": "#abcdef",
+                "PKPASS_LABEL_COLOR": "#111111",
+                "CHECK_IN_PKPASS_FOREGROUND_COLOR": "#654321",
+                "CHECK_IN_PKPASS_BACKGROUND_COLOR": "#fedcba",
+                "CHECK_IN_PKPASS_LABEL_COLOR": "#222222",
+                "ICON_BACKGROUND_COLOR": "#333333",
+                "ICON_FOREGROUND_COLOR": "#444444",
+                "CHECK_IN_ICON_BACKGROUND_COLOR": "#555555",
+                "CHECK_IN_ICON_FOREGROUND_COLOR": "#666666",
+                "QR_FOREGROUND_COLOR": "#777777",
+                "QR_BACKGROUND_COLOR": "#888888",
+                "CHECK_IN_QR_FOREGROUND_COLOR": "#999999",
+                "CHECK_IN_QR_BACKGROUND_COLOR": "#aaaaaa",
+            }
+            with patch.dict("os.environ", environment, clear=True):
+                contact_contents = build_pkpass(self.contact)
+                check_in_contents = build_external_check_in_pkpass(
+                    ExternalCheckInRequest(guid="BRANDING123")
+                )
+
+        with zipfile.ZipFile(BytesIO(contact_contents)) as package:
+            contact_pass = json.loads(package.read("pass.json"))
+            with Image.open(BytesIO(package.read("icon@2x.png"))) as icon:
+                self.assertEqual(icon.getpixel((0, 0)), (51, 51, 51))
+            with Image.open(BytesIO(package.read("logo.png"))) as logo:
+                self.assertEqual(logo.getpixel((0, 0))[:3], (255, 0, 0))
+
+        with zipfile.ZipFile(BytesIO(check_in_contents)) as package:
+            check_in_pass = json.loads(package.read("pass.json"))
+            with Image.open(BytesIO(package.read("icon@2x.png"))) as icon:
+                self.assertEqual(icon.getpixel((0, 0)), (85, 85, 85))
+            with Image.open(BytesIO(package.read("logo.png"))) as logo:
+                self.assertEqual(logo.getpixel((0, 0))[:3], (0, 0, 255))
+            with Image.open(BytesIO(package.read("qr.png"))) as qr:
+                colors = set(qr.get_flattened_data())
+                self.assertIn((153, 153, 153), colors)
+                self.assertIn((170, 170, 170), colors)
+
+        self.assertEqual(contact_pass["foregroundColor"], "rgb(18, 52, 86)")
+        self.assertEqual(contact_pass["backgroundColor"], "rgb(171, 205, 239)")
+        self.assertEqual(check_in_pass["foregroundColor"], "rgb(101, 67, 33)")
+        self.assertEqual(check_in_pass["backgroundColor"], "rgb(254, 220, 186)")
+        self.assertEqual(check_in_pass["labelColor"], "rgb(34, 34, 34)")
+
+    def test_external_check_in_branding_falls_back_to_existing_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            logo_path = Path(temp_dir) / "fallback-logo.png"
+            Image.new("RGB", (240, 60), "green").save(logo_path)
+            environment = {
+                "PKPASS_SIGNING_MODE": "unsigned",
+                "COMPANY_LOGO_PATH": str(logo_path),
+                "PKPASS_FOREGROUND_COLOR": "#123456",
+                "PKPASS_BACKGROUND_COLOR": "#abcdef",
+                "PKPASS_LABEL_COLOR": "#fedcba",
+                "ICON_BACKGROUND_COLOR": "#112233",
+                "ICON_FOREGROUND_COLOR": "#445566",
+                "QR_FOREGROUND_COLOR": "#778899",
+                "QR_BACKGROUND_COLOR": "#aabbcc",
+            }
+            with patch.dict("os.environ", environment, clear=True):
+                contents = build_external_check_in_pkpass(
+                    ExternalCheckInRequest(guid="FALLBACK123")
+                )
+
+        with zipfile.ZipFile(BytesIO(contents)) as package:
+            pass_data = json.loads(package.read("pass.json"))
+            with Image.open(BytesIO(package.read("icon@2x.png"))) as icon:
+                self.assertEqual(icon.getpixel((0, 0)), (17, 34, 51))
+            with Image.open(BytesIO(package.read("logo.png"))) as logo:
+                self.assertEqual(logo.getpixel((0, 0))[:3], (0, 128, 0))
+            with Image.open(BytesIO(package.read("qr.png"))) as qr:
+                colors = set(qr.get_flattened_data())
+                self.assertIn((119, 136, 153), colors)
+                self.assertIn((170, 187, 204), colors)
+
+        self.assertEqual(pass_data["foregroundColor"], "rgb(18, 52, 86)")
+        self.assertEqual(pass_data["backgroundColor"], "rgb(171, 205, 239)")
+        self.assertEqual(pass_data["labelColor"], "rgb(254, 220, 186)")
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PKPASS_SIGNING_MODE": "unsigned",
+            "CHECK_IN_PKPASS_BACKGROUND_COLOR": "blue",
+        },
+        clear=True,
+    )
+    def test_invalid_check_in_configured_color_is_reported(self) -> None:
+        with self.assertRaisesRegex(ValueError, "CHECK_IN_PKPASS_BACKGROUND_COLOR"):
+            build_external_check_in_pkpass(ExternalCheckInRequest())
+
+    @patch.dict(
+        "os.environ",
+        {
+            "PKPASS_SIGNING_MODE": "unsigned",
+            "CHECK_IN_COMPANY_LOGO_PATH": "/missing/check-in-logo.png",
+        },
+        clear=True,
+    )
+    def test_invalid_check_in_company_logo_path_is_reported(self) -> None:
+        with self.assertRaisesRegex(ValueError, "CHECK_IN_COMPANY_LOGO_PATH"):
+            build_external_check_in_pkpass(ExternalCheckInRequest())
+
     def test_external_check_in_guid_validation(self) -> None:
         for guid in ("", " ", "ABC-123", "GUID with spaces"):
                 with self.subTest(guid=guid), self.assertRaises(ValidationError):
