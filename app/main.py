@@ -199,7 +199,7 @@ class ExternalCheckInPassResponse(BaseModel):
     content_type: str
 
 
-app = FastAPI(title="PKPass Builder API", version="1.9.0")
+app = FastAPI(title="PKPass Builder API", version="1.10.0-rc")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
